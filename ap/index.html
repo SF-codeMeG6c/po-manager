@@ -1139,6 +1139,9 @@
             const [saving, setSaving] = useState(false);
             const current = React.useRef('');
             const opened = React.useRef('');
+            // Dec 9: Code turns into Close under the mouse, so a double click opened and closed the box at once.
+            // A second click within a second of opening is ignored.
+            const lastOpen = React.useRef(0);
             const list = (allInvoices || []).filter(i => isHolding(i) && i.deleted !== true)
                 .sort((a, b) => (a.dateReceived || '').localeCompare(b.dateReceived || '') || (a.vendor || '').localeCompare(b.vendor || ''));
             const openJobs = (jobs || []).filter(j => !j.archived);
@@ -1230,11 +1233,13 @@
                             return;
                         }
                         const g = guessInvoice(pages);
+                        // Dec 9: forSub must exist before setF runs. The page uses ReactDOM.render, so setF after an await
+                        // renders at once; with forSub declared below it, the page crashed to a blank screen on sub bills.
+                        const forSub = (x) => x.kind === 'sub';
                         setF(x => ({ ...x,
                             invoiceNumber: forSub(x) ? '' : (x.invoiceNumber || g.invoiceNumber),
                             amount: x.amount || (g.amount !== null ? String(g.amount) : ''),
                             invoiceDate: x.invoiceDate || g.invoiceDate, dueDate: x.dueDate || g.dueDate }));
-                        const forSub = (x) => x.kind === 'sub';
                         const got = [g.invoiceNumber && 'invoice #', g.amount !== null && 'amount', g.invoiceDate && 'bill date'].filter(Boolean);
                         setReadNote((foundNote ? foundNote + ' ' : '')
                             + (got.length ? `Read the ${got.join(', ')} from the PDF: check ${got.length === 1 ? 'it' : 'them'} against the file.` : '')
@@ -1264,7 +1269,7 @@
                     previousPayment: typeof i.previousPayment === 'number' ? String(i.previousPayment) : '',
                     dateReceived: i.dateReceived || todayText(), invoiceDate: i.invoiceDate || '', dueDate: i.dueDate || '',
                     jobId, formId: jobId && h.formId ? h.formId : '' });
-                setMsg(null); setReadNote(''); setCodeId(i.id); opened.current = i.id;
+                setMsg(null); setReadNote(''); setCodeId(i.id); opened.current = i.id; lastOpen.current = Date.now();
                 loadFor(jobId, tradeOf(i));
                 readStored(i);
             };
@@ -1386,7 +1391,7 @@
                                             <td>{h.email ? 'Email' : (i.createdBy ? i.createdBy.name : '')}</td>
                                             <td><span className="row-btns">
                                                 {i.file && i.file.url && <a className="btn-link" href={i.file.url} target="_blank" rel="noopener">View</a>}
-                                                <button className="btn-link" onClick={() => codeId === i.id ? closeCode() : openCode(i)} disabled={saving}>{codeId === i.id ? 'Close' : 'Code'}</button>
+                                                <button className="btn-link" onClick={() => codeId === i.id ? (Date.now() - lastOpen.current > 1000 && closeCode()) : openCode(i)} onDoubleClick={e => e.preventDefault()} disabled={saving}>{codeId === i.id ? 'Close' : 'Code'}</button>
                                                 {onHistory && <button className="btn-link" onClick={() => onHistory(i)}>History</button>}
                                                 <button className="btn-link" onClick={() => onHide(i)} disabled={saving}>Hide</button>
                                             </span></td>
