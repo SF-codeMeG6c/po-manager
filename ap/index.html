@@ -1233,11 +1233,13 @@
                             return;
                         }
                         const g = guessInvoice(pages);
+                        // Dec 9: forSub must exist before setF runs. The page uses ReactDOM.render, so setF after an await
+                        // renders at once; with forSub declared below it, the page crashed to a blank screen on sub bills.
+                        const forSub = (x) => x.kind === 'sub';
                         setF(x => ({ ...x,
                             invoiceNumber: forSub(x) ? '' : (x.invoiceNumber || g.invoiceNumber),
                             amount: x.amount || (g.amount !== null ? String(g.amount) : ''),
                             invoiceDate: x.invoiceDate || g.invoiceDate, dueDate: x.dueDate || g.dueDate }));
-                        const forSub = (x) => x.kind === 'sub';
                         const got = [g.invoiceNumber && 'invoice #', g.amount !== null && 'amount', g.invoiceDate && 'bill date'].filter(Boolean);
                         setReadNote((foundNote ? foundNote + ' ' : '')
                             + (got.length ? `Read the ${got.join(', ')} from the PDF: check ${got.length === 1 ? 'it' : 'them'} against the file.` : '')
