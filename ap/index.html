@@ -1128,6 +1128,12 @@
         // Step 4b / E1 (Nov 11): Needs coding page (Owner/Admin). Bills saved with no job or PO yet: batch-upload holds and, from
         // email intake, every emailed bill (with the job and PO already filled in when the email or file gave them). Pick or check the
         // job, PO, name, invoice # and amount; Save coding sends it to Production Admin like any other invoice.
+        // Dec 14: our PO file(s) that came in the same email as the invoice (email intake saves them in hold.poFiles;
+        // Save coding copies them to poFiles). Shown as a "PO" button next to View.
+        function poFilesOf(i) {
+            const list = (i && (i.poFiles || (i.hold && i.hold.poFiles))) || [];
+            return Array.isArray(list) ? list.filter(p => p && p.url) : [];
+        }
         function NeedsCoding({ allInvoices, jobs, approvers, vendorList, user, profile, onHide, onHistory }) {
             const BLANK = { kind: '', vendorPick: '', vendorOther: '', invoiceNumber: '', amount: '', previousPayment: '', dateReceived: '',
                 invoiceDate: '', dueDate: '', jobId: '', formId: '', approverUid: '', poWanted: '', textHint: '', notDup: false };
@@ -1344,6 +1350,7 @@
                         po: { formId: po.id, poNumber: po.poNumber, category: po.category, subName: po.subName },
                         approver: { uid: approver.uid, name: approver.name },
                         needsCoding: false,
+                        ...(poFilesOf(inv).length ? { poFiles: poFilesOf(inv) } : {}),
                         coded: { at: now, by, holdFileName: inv.file ? inv.file.name : '' },
                         file: { ...(inv.file || {}), name },
                         dupFlag: same.length ? dupFlagFor(same, now) : (inv.dupFlag || null),
@@ -1391,6 +1398,7 @@
                                             <td>{h.email ? 'Email' : (i.createdBy ? i.createdBy.name : '')}</td>
                                             <td><span className="row-btns">
                                                 {i.file && i.file.url && <a className="btn-link" href={i.file.url} target="_blank" rel="noopener">View</a>}
+                                                {poFilesOf(i).map((p, k, all) => <a key={k} className="btn-link" href={p.url} target="_blank" rel="noopener" title={p.name}>{all.length > 1 ? `PO ${k + 1}` : 'PO'}</a>)}
                                                 <button className="btn-link" onClick={() => codeId === i.id ? (Date.now() - lastOpen.current > 1000 && closeCode()) : openCode(i)} onDoubleClick={e => e.preventDefault()} disabled={saving}>{codeId === i.id ? 'Close' : 'Code'}</button>
                                                 {onHistory && <button className="btn-link" onClick={() => onHistory(i)}>History</button>}
                                                 <button className="btn-link" onClick={() => onHide(i)} disabled={saving}>Hide</button>
@@ -1810,6 +1818,7 @@
                             <td className="num">{money(i.amount || 0)}<small>{i.appr && i.appr.by ? 'Pay: ' + i.appr.by.name : ''}</small></td>
                             <td><div className="row-btns">
                                 {i.file && i.file.url && <button className="btn-secondary btn-sm" onClick={() => window.open(i.file.url)}>View</button>}
+                                {poFilesOf(i).map((p, k, all) => <button key={k} className="btn-secondary btn-sm" title={p.name} onClick={() => window.open(p.url)}>{all.length > 1 ? `PO ${k + 1}` : 'PO'}</button>)}
                                 {!editing && <button className="btn-secondary btn-sm" onClick={() => openEdit(i)} disabled={busy}>{qbChecked(i) ? 'Correct' : 'Check'}</button>}
                                 {onHistory && <button className="btn-secondary btn-sm" onClick={() => onHistory(i)}>History</button>}
                                 {!editing && qbChecked(i) && <button className="btn-link" onClick={() => openMark([i.id])} disabled={busy}>In QuickBooks</button>}
@@ -2656,6 +2665,7 @@
                                         <small>Approver: {i.approver ? i.approver.name : '-'}</small></td>
                                     <td><div className="row-btns">
                                         {i.file && i.file.url && <button className="btn-secondary btn-sm" onClick={() => window.open(i.file.url)}>View</button>}
+                                        {poFilesOf(i).map((p, k, all) => <button key={k} className="btn-secondary btn-sm" title={p.name} onClick={() => window.open(p.url)}>{all.length > 1 ? `PO ${k + 1}` : 'PO'}</button>)}
                                         {i.id !== notesId && <button className="btn-secondary btn-sm" onClick={() => openNotes(i)}>Notes{i.noteCount ? ` (${i.noteCount})` : ''}</button>}
                                         {i.id !== histId && <button className="btn-secondary btn-sm" onClick={() => openHistory(i)}>History</button>}
                                         {i.deleted !== true && isPassed(i) && !inQb(i) && i.approver && i.approver.uid === user.uid && i.id !== apprId && (
