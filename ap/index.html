@@ -622,6 +622,47 @@
             }
             return out;
         };
+        // Dec 15: one PDF with the invoice first, then our PO file(s). PDFs are copied page by page; a JPG/PNG photo becomes a page.
+        const combinePdfs = async (blobs) => {
+            await loadScript(PDFLIB_URL);
+            const { PDFDocument } = window.PDFLib;
+            const out = await PDFDocument.create();
+            for (const b of blobs) {
+                const bytes = await b.arrayBuffer();
+                const type = (b.type || '').toLowerCase();
+                const head = new Uint8Array(bytes.slice(0, 4));
+                const isPdf = type.includes('pdf') || (head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46);
+                if (isPdf) {
+                    const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+                    (await out.copyPages(src, src.getPageIndices())).forEach(pg => out.addPage(pg));
+                } else if (/png/.test(type) || (head[0] === 0x89 && head[1] === 0x50)) {
+                    const img = await out.embedPng(bytes); const pg = out.addPage([img.width, img.height]); pg.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+                } else if (/jpe?g/.test(type) || (head[0] === 0xFF && head[1] === 0xD8)) {
+                    const img = await out.embedJpg(bytes); const pg = out.addPage([img.width, img.height]); pg.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+                }
+            }
+            if (!out.getPageCount()) throw new Error('No pages to combine');
+            return new Blob([await out.save()], { type: 'application/pdf' });
+        };
+        // The bill's file with our PO file(s) after it, as one PDF (Dec 15, Aubree: View shows the invoice and the PO together)
+        const combinedBillPdf = async (i) => {
+            const blobs = [await fetchFile(i.file.url)];
+            for (const p of poFilesOf(i)) blobs.push(await fetchFile(p.url));
+            return combinePdfs(blobs);
+        };
+        // View: the saved file; when our PO file came with the bill and isn't in the saved file yet, invoice + PO as one PDF
+        const viewBill = async (i) => {
+            if (!i || !i.file || !i.file.url) return;
+            if (!poFilesOf(i).length || i.combinedPo) { window.open(i.file.url); return; }
+            const w = window.open('', '_blank');
+            if (w) w.document.write('<p style="font:16px Arial;padding:20px">Putting the invoice and the PO together...</p>');
+            try {
+                const url = URL.createObjectURL(await combinedBillPdf(i));
+                if (w) w.location.href = url; else window.open(url);
+            } catch (e) {
+                if (w) w.location.href = i.file.url; else window.open(i.file.url);
+            }
+        };
         // The job's material PO: the only one, or the one whose trade matches the trade typed on the bill
         const pickMaterialPO = (mats, trade) => {
             if (!mats || !mats.length) return '';
@@ -1337,8 +1378,21 @@
                         setMsg({ text: 'Someone else coded or hid this bill meanwhile.', ok: false }); setSaving(false); return;
                     }
                     const same = sameNameAs(fileName, allInvoices, inv.id);
-                    const name = same.length ? withRandom(fileName) : fileName;
+                    let name = same.length ? withRandom(fileName) : fileName;
                     const now = new Date();
+                    // Dec 15: our PO file came with the bill: save invoice + PO as one PDF, so View, Bookkeeping and the zip have both.
+                    // The separate files are kept (oldFiles, poFiles). If it can't be done, the bill is coded with its own file as before.
+                    let combined = null;
+                    if (poFilesOf(inv).length && !inv.combinedPo && inv.file && inv.file.url) {
+                        try {
+                            const blob = await combinedBillPdf(inv);
+                            name = name.replace(/\.[A-Za-z0-9]{1,5}$/, '') + '.pdf';
+                            const path = `apInvoices/_needs-coding/${inv.id}/${now.getTime()}_${name}`;
+                            const sref = storage.ref(path);
+                            await sref.put(blob, cleanSaveName(name, 'application/pdf'));
+                            combined = { url: await sref.getDownloadURL(), name, path, type: 'application/pdf' };
+                        } catch (e) { combined = null; }
+                    }
                     const by = { uid: user.uid, name: profile.name || user.email };
                     const next = { kind: f.kind, vendor, invoiceNumber: f.kind === 'sub' ? '' : f.invoiceNumber.trim(), amount, previousPayment: f.kind === 'sub' ? prevPay : null,
                         dateReceived: f.dateReceived, invoiceDate: f.invoiceDate || null, dueDate: f.dueDate || null };
@@ -1352,12 +1406,12 @@
                         needsCoding: false,
                         ...(poFilesOf(inv).length ? { poFiles: poFilesOf(inv) } : {}),
                         coded: { at: now, by, holdFileName: inv.file ? inv.file.name : '' },
-                        file: { ...(inv.file || {}), name },
+                        ...(combined ? { file: combined, combinedPo: true, oldFiles: [...(inv.oldFiles || []), inv.file] } : { file: { ...(inv.file || {}), name } }),
                         dupFlag: same.length ? dupFlagFor(same, now) : (inv.dupFlag || null),
                         ...(subDup.length ? { notDuplicate: { at: now, by, of: subDup.map(x => x.id) } } : {})
                     });
                     batch.set(ref.collection('history').doc(), { action: 'Coded', at: now, by, jobCode: job.code, poNumber: po.poNumber,
-                        approver: approver.name, fileName: name, filled: changed, ...(same.length ? { dupFlag: true } : {}) });
+                        approver: approver.name, fileName: name, filled: changed, ...(same.length ? { dupFlag: true } : {}), ...(combined ? { combinedPo: true } : {}) });
                     await batch.commit();
                     closeCode();
                     setMsg({ text: `${next.invoiceNumber ? 'Bill ' + next.invoiceNumber : 'The ' + money(amount) + ' bill'} from ${vendor} coded to ${job.code}, PO ${po.poNumber}. It's now waiting on Production Admin.`
@@ -1397,7 +1451,7 @@
                                                 {h.note ? <small className="hold-note">{h.note}</small> : null}</td>
                                             <td>{h.email ? 'Email' : (i.createdBy ? i.createdBy.name : '')}</td>
                                             <td><span className="row-btns">
-                                                {i.file && i.file.url && <a className="btn-link" href={i.file.url} target="_blank" rel="noopener">View</a>}
+                                                {i.file && i.file.url && <a className="btn-link" href={i.file.url} target="_blank" rel="noopener" onClick={e => { if (poFilesOf(i).length && !i.combinedPo) { e.preventDefault(); viewBill(i); } }}>View</a>}
                                                 {poFilesOf(i).map((p, k, all) => <a key={k} className="btn-link" href={p.url} target="_blank" rel="noopener" title={p.name}>{all.length > 1 ? `PO ${k + 1}` : 'PO'}</a>)}
                                                 <button className="btn-link" onClick={() => codeId === i.id ? (Date.now() - lastOpen.current > 1000 && closeCode()) : openCode(i)} onDoubleClick={e => e.preventDefault()} disabled={saving}>{codeId === i.id ? 'Close' : 'Code'}</button>
                                                 {onHistory && <button className="btn-link" onClick={() => onHistory(i)}>History</button>}
@@ -1817,7 +1871,7 @@
                             <td>{q.item || <span className="warn">none</span>}<small>{q.memo}</small></td>
                             <td className="num">{money(i.amount || 0)}<small>{i.appr && i.appr.by ? 'Pay: ' + i.appr.by.name : ''}</small></td>
                             <td><div className="row-btns">
-                                {i.file && i.file.url && <button className="btn-secondary btn-sm" onClick={() => window.open(i.file.url)}>View</button>}
+                                {i.file && i.file.url && <button className="btn-secondary btn-sm" onClick={() => viewBill(i)}>View</button>}
                                 {poFilesOf(i).map((p, k, all) => <button key={k} className="btn-secondary btn-sm" title={p.name} onClick={() => window.open(p.url)}>{all.length > 1 ? `PO ${k + 1}` : 'PO'}</button>)}
                                 {!editing && <button className="btn-secondary btn-sm" onClick={() => openEdit(i)} disabled={busy}>{qbChecked(i) ? 'Correct' : 'Check'}</button>}
                                 {onHistory && <button className="btn-secondary btn-sm" onClick={() => onHistory(i)}>History</button>}
@@ -2664,7 +2718,7 @@
                                         {i.deleted !== true && openQ(i) > 0 && <div style={{ marginTop: '3px' }}><span className="pill question">{openQ(i) === 1 ? 'Question open' : `${openQ(i)} questions open`}</span></div>}
                                         <small>Approver: {i.approver ? i.approver.name : '-'}</small></td>
                                     <td><div className="row-btns">
-                                        {i.file && i.file.url && <button className="btn-secondary btn-sm" onClick={() => window.open(i.file.url)}>View</button>}
+                                        {i.file && i.file.url && <button className="btn-secondary btn-sm" onClick={() => viewBill(i)}>View</button>}
                                         {poFilesOf(i).map((p, k, all) => <button key={k} className="btn-secondary btn-sm" title={p.name} onClick={() => window.open(p.url)}>{all.length > 1 ? `PO ${k + 1}` : 'PO'}</button>)}
                                         {i.id !== notesId && <button className="btn-secondary btn-sm" onClick={() => openNotes(i)}>Notes{i.noteCount ? ` (${i.noteCount})` : ''}</button>}
                                         {i.id !== histId && <button className="btn-secondary btn-sm" onClick={() => openHistory(i)}>History</button>}
