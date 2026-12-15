@@ -647,13 +647,14 @@
         // The bill's file with our PO file(s) after it, as one PDF (Dec 15, Aubree: View shows the invoice and the PO together)
         const combinedBillPdf = async (i) => {
             const blobs = [await fetchFile(i.file.url)];
+            for (const p of extraInvoicesOf(i)) blobs.push(await fetchFile(p.url));
             for (const p of poFilesOf(i)) blobs.push(await fetchFile(p.url));
             return combinePdfs(blobs);
         };
         // View: the saved file; when our PO file came with the bill and isn't in the saved file yet, invoice + PO as one PDF
         const viewBill = async (i) => {
             if (!i || !i.file || !i.file.url) return;
-            if (!poFilesOf(i).length || i.combinedPo) { window.open(i.file.url); return; }
+            if (!hasMoreFiles(i)) { window.open(i.file.url); return; }
             const w = window.open('', '_blank');
             if (w) w.document.write('<p style="font:16px Arial;padding:20px">Putting the invoice and the PO together...</p>');
             try {
@@ -1175,6 +1176,12 @@
             const list = (i && (i.poFiles || (i.hold && i.hold.poFiles))) || [];
             return Array.isArray(list) ? list.filter(p => p && p.url) : [];
         }
+        // Dec 15: other invoices for the same scope that came in the same email (one bill; email intake saves hold.extraInvoices)
+        function extraInvoicesOf(i) {
+            const list = (i && (i.extraInvoices || (i.hold && i.hold.extraInvoices))) || [];
+            return Array.isArray(list) ? list.filter(p => p && p.url) : [];
+        }
+        const hasMoreFiles = (i) => !!i && !i.combinedPo && (poFilesOf(i).length > 0 || extraInvoicesOf(i).length > 0);
         function NeedsCoding({ allInvoices, jobs, approvers, vendorList, user, profile, onHide, onHistory }) {
             const BLANK = { kind: '', vendorPick: '', vendorOther: '', invoiceNumber: '', amount: '', previousPayment: '', dateReceived: '',
                 invoiceDate: '', dueDate: '', jobId: '', formId: '', approverUid: '', poWanted: '', textHint: '', notDup: false };
@@ -1383,7 +1390,7 @@
                     // Dec 15: our PO file came with the bill: save invoice + PO as one PDF, so View, Bookkeeping and the zip have both.
                     // The separate files are kept (oldFiles, poFiles). If it can't be done, the bill is coded with its own file as before.
                     let combined = null;
-                    if (poFilesOf(inv).length && !inv.combinedPo && inv.file && inv.file.url) {
+                    if (hasMoreFiles(inv) && inv.file && inv.file.url) {
                         try {
                             const blob = await combinedBillPdf(inv);
                             name = name.replace(/\.[A-Za-z0-9]{1,5}$/, '') + '.pdf';
@@ -1405,6 +1412,7 @@
                         approver: { uid: approver.uid, name: approver.name },
                         needsCoding: false,
                         ...(poFilesOf(inv).length ? { poFiles: poFilesOf(inv) } : {}),
+                        ...(extraInvoicesOf(inv).length ? { extraInvoices: extraInvoicesOf(inv) } : {}),
                         coded: { at: now, by, holdFileName: inv.file ? inv.file.name : '' },
                         ...(combined ? { file: combined, combinedPo: true, oldFiles: [...(inv.oldFiles || []), inv.file] } : { file: { ...(inv.file || {}), name } }),
                         dupFlag: same.length ? dupFlagFor(same, now) : (inv.dupFlag || null),
@@ -1451,7 +1459,7 @@
                                                 {h.note ? <small className="hold-note">{h.note}</small> : null}</td>
                                             <td>{h.email ? 'Email' : (i.createdBy ? i.createdBy.name : '')}</td>
                                             <td><span className="row-btns">
-                                                {i.file && i.file.url && <a className="btn-link" href={i.file.url} target="_blank" rel="noopener" onClick={e => { if (poFilesOf(i).length && !i.combinedPo) { e.preventDefault(); viewBill(i); } }}>View</a>}
+                                                {i.file && i.file.url && <a className="btn-link" href={i.file.url} target="_blank" rel="noopener" onClick={e => { if (hasMoreFiles(i)) { e.preventDefault(); viewBill(i); } }}>View</a>}
                                                 <button className="btn-link" onClick={() => codeId === i.id ? (Date.now() - lastOpen.current > 1000 && closeCode()) : openCode(i)} onDoubleClick={e => e.preventDefault()} disabled={saving}>{codeId === i.id ? 'Close' : 'Code'}</button>
                                                 {onHistory && <button className="btn-link" onClick={() => onHistory(i)}>History</button>}
                                                 <button className="btn-link" onClick={() => onHide(i)} disabled={saving}>Hide</button>
