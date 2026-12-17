@@ -646,7 +646,20 @@
         };
         // The bill's file with our PO file(s) after it, as one PDF (Dec 15, Aubree: View shows the invoice and the PO together)
         const combinedBillPdf = async (i) => {
-            const blobs = [await fetchFile(i.file.url)];
+            let first = await fetchFile(i.file.url);
+            const pg = pageOf(i);
+            if (pg) {
+                // Only this bill's page of the file
+                await loadScript(PDFLIB_URL);
+                const src = await window.PDFLib.PDFDocument.load(await first.arrayBuffer(), { ignoreEncryption: true });
+                if (pg.n <= src.getPageCount()) {
+                    const d = await window.PDFLib.PDFDocument.create();
+                    const [one] = await d.copyPages(src, [pg.n - 1]);
+                    d.addPage(one);
+                    first = new Blob([await d.save()], { type: 'application/pdf' });
+                }
+            }
+            const blobs = [first];
             for (const p of extraInvoicesOf(i)) blobs.push(await fetchFile(p.url));
             for (const p of poFilesOf(i)) blobs.push(await fetchFile(p.url));
             return combinePdfs(blobs);
@@ -1181,7 +1194,9 @@
             const list = (i && (i.extraInvoices || (i.hold && i.hold.extraInvoices))) || [];
             return Array.isArray(list) ? list.filter(p => p && p.url) : [];
         }
-        const hasMoreFiles = (i) => !!i && !i.combinedPo && (poFilesOf(i).length > 0 || extraInvoicesOf(i).length > 0);
+        // Dec 17: one page of a file that held several of our POs (email intake saves hold.page {n, of})
+        const pageOf = (i) => { const pg = i && (i.page || (i.hold && i.hold.page)); return pg && pg.n > 0 ? pg : null; };
+        const hasMoreFiles = (i) => !!i && !i.combinedPo && (poFilesOf(i).length > 0 || extraInvoicesOf(i).length > 0 || !!pageOf(i));
         function NeedsCoding({ allInvoices, jobs, approvers, vendorList, user, profile, onHide, onHistory }) {
             const BLANK = { kind: '', vendorPick: '', vendorOther: '', invoiceNumber: '', amount: '', previousPayment: '', dateReceived: '',
                 invoiceDate: '', dueDate: '', jobId: '', formId: '', approverUid: '', poWanted: '', textHint: '', notDup: false };
@@ -1413,6 +1428,7 @@
                         needsCoding: false,
                         ...(poFilesOf(inv).length ? { poFiles: poFilesOf(inv) } : {}),
                         ...(extraInvoicesOf(inv).length ? { extraInvoices: extraInvoicesOf(inv) } : {}),
+                        ...(pageOf(inv) ? { page: pageOf(inv) } : {}),
                         coded: { at: now, by, holdFileName: inv.file ? inv.file.name : '' },
                         ...(combined ? { file: combined, combinedPo: true, oldFiles: [...(inv.oldFiles || []), inv.file] } : { file: { ...(inv.file || {}), name } }),
                         dupFlag: same.length ? dupFlagFor(same, now) : (inv.dupFlag || null),
