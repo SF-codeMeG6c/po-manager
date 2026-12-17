@@ -1224,6 +1224,18 @@
                 return on ? { vendorPick: on, vendorOther: '' } : { vendorPick: OTHER, vendorOther: n };
             };
             const set = (k, v) => setF(x => ({ ...x, [k]: v }));
+            // Dec 17 (Aubree): a scope / PO sent with no invoice: once its PO is picked (or found), the amount fills in from the PO
+            // amount in PO Manager, if the Amount box is still empty
+            React.useEffect(() => {
+                if (!inv || !f.formId || String(f.amount || '').trim()) return;
+                const h = inv.hold || {};
+                if (!/Scope \/ PO only/i.test(h.note || '')) return;
+                const pos = jd && jd.jobId === f.jobId ? jd.pos : null;
+                const po = pos ? pos.find(p => p.id === f.formId) : null;
+                if (!po || !(po.amount > 0)) return;
+                setF(x => (x.formId === po.id && !String(x.amount || '').trim()) ? { ...x, amount: po.amount.toFixed(2) } : x);
+                setReadNote(r => (r ? r + ' ' : '') + `Amount filled in from PO ${po.poNumber} ($${po.amount.toFixed(2)}): check it against what is due now.`);
+            }, [codeId, f.formId, f.jobId, jd]);
 
             const loadFor = async (jobId, trade, keepFormId) => {
                 current.current = jobId;
