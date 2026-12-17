@@ -1226,15 +1226,23 @@
             const set = (k, v) => setF(x => ({ ...x, [k]: v }));
             // Dec 17 (Aubree): a scope / PO sent with no invoice: once its PO is picked (or found), the amount fills in from the PO
             // amount in PO Manager, if the Amount box is still empty
+            // Dec 17: if the PO is changed afterwards, an amount filled in here follows the new PO (one typed by hand is never changed)
+            const autoAmt = React.useRef('');
+            React.useEffect(() => { autoAmt.current = ''; }, [codeId]);
             React.useEffect(() => {
-                if (!inv || !f.formId || String(f.amount || '').trim()) return;
+                if (!inv || !f.formId) return;
+                const now = String(f.amount || '').trim();
+                if (now && now !== autoAmt.current) return;
                 const h = inv.hold || {};
                 if (!/Scope \/ PO only/i.test(h.note || '')) return;
                 const pos = jd && jd.jobId === f.jobId ? jd.pos : null;
                 const po = pos ? pos.find(p => p.id === f.formId) : null;
                 if (!po || !(po.amount > 0)) return;
-                setF(x => (x.formId === po.id && !String(x.amount || '').trim()) ? { ...x, amount: po.amount.toFixed(2) } : x);
-                setReadNote(r => (r ? r + ' ' : '') + `Amount filled in from PO ${po.poNumber} ($${po.amount.toFixed(2)}): check it against what is due now.`);
+                const v = po.amount.toFixed(2);
+                if (v === now) return;
+                autoAmt.current = v;
+                setF(x => (x.formId === po.id) ? { ...x, amount: v } : x);
+                setReadNote(r => (r || '').replace(/ ?Amount filled in from PO [^:]*: check it against what is due now\./, '') + ` Amount filled in from PO ${po.poNumber} ($${v}): check it against what is due now.`);
             }, [codeId, f.formId, f.jobId, jd]);
 
             const loadFor = async (jobId, trade, keepFormId) => {
