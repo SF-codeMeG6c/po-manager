@@ -1226,6 +1226,24 @@
             const set = (k, v) => setF(x => ({ ...x, [k]: v }));
             // Dec 17 (Aubree): a scope / PO sent with no invoice: once its PO is picked (or found), the amount fills in from the PO
             // amount in PO Manager, if the Amount box is still empty
+            // Dec 18 (Aubree): a scope / PO bill with no PO picked yet: pick the job's sub PO whose trade is the scope's PO Title trade
+            // (hold.poTrade, e.g. DMO) and whose amount is the bill's amount, when exactly one fits
+            React.useEffect(() => {
+                if (!inv || f.formId || !f.jobId) return;
+                const h = inv.hold || {};
+                if (!/Scope \/ PO only/i.test(h.note || '')) return;
+                const pos = jd && jd.jobId === f.jobId ? jd.pos : null;
+                if (!pos) return;
+                const amt = amountOf(f.amount) || (typeof inv.amount === 'number' ? inv.amount : null);
+                const code = (c) => String(c || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+                let list = pos.filter(p => !isGeneralPO(p));
+                if (h.poTrade) { const t = list.filter(p => code(p.category) === h.poTrade); if (t.length) list = t; }
+                if (amt && list.length > 1) list = list.filter(p => p.amount !== null && Math.abs(p.amount - amt) < 0.005);
+                if (list.length !== 1 || !(h.poTrade || amt)) return;
+                const po = list[0];
+                setF(x => (!x.formId && x.jobId === f.jobId) ? { ...x, kind: 'sub', formId: po.id } : x);
+                setReadNote(r => (r ? r + ' ' : '') + `PO ${po.poNumber} picked from the scope (${h.poTrade ? h.poTrade + ', ' : ''}${amt ? '$' + amt.toFixed(2) : ''}): check it.`);
+            }, [codeId, f.jobId, f.formId, jd]);
             // Dec 17: if the PO is changed afterwards, an amount filled in here follows the new PO (one typed by hand is never changed)
             const autoAmt = React.useRef('');
             React.useEffect(() => { autoAmt.current = ''; }, [codeId]);
