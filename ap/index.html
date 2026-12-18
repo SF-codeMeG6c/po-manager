@@ -646,7 +646,20 @@
         };
         // The bill's file with our PO file(s) after it, as one PDF (Dec 15, Aubree: View shows the invoice and the PO together)
         const combinedBillPdf = async (i) => {
-            const blobs = [await fetchFile(i.file.url)];
+            let first = await fetchFile(i.file.url);
+            const pg = pageOf(i);
+            if (pg) {
+                // Only this bill's page of the file
+                await loadScript(PDFLIB_URL);
+                const src = await window.PDFLib.PDFDocument.load(await first.arrayBuffer(), { ignoreEncryption: true });
+                if (pg.n <= src.getPageCount()) {
+                    const d = await window.PDFLib.PDFDocument.create();
+                    const [one] = await d.copyPages(src, [pg.n - 1]);
+                    d.addPage(one);
+                    first = new Blob([await d.save()], { type: 'application/pdf' });
+                }
+            }
+            const blobs = [first];
             for (const p of extraInvoicesOf(i)) blobs.push(await fetchFile(p.url));
             for (const p of poFilesOf(i)) blobs.push(await fetchFile(p.url));
             return combinePdfs(blobs);
@@ -1181,7 +1194,9 @@
             const list = (i && (i.extraInvoices || (i.hold && i.hold.extraInvoices))) || [];
             return Array.isArray(list) ? list.filter(p => p && p.url) : [];
         }
-        const hasMoreFiles = (i) => !!i && !i.combinedPo && (poFilesOf(i).length > 0 || extraInvoicesOf(i).length > 0);
+        // Dec 17: one page of a file that held several of our POs (email intake saves hold.page {n, of})
+        const pageOf = (i) => { const pg = i && (i.page || (i.hold && i.hold.page)); return pg && pg.n > 0 ? pg : null; };
+        const hasMoreFiles = (i) => !!i && !i.combinedPo && (poFilesOf(i).length > 0 || extraInvoicesOf(i).length > 0 || !!pageOf(i));
         function NeedsCoding({ allInvoices, jobs, approvers, vendorList, user, profile, onHide, onHistory }) {
             const BLANK = { kind: '', vendorPick: '', vendorOther: '', invoiceNumber: '', amount: '', previousPayment: '', dateReceived: '',
                 invoiceDate: '', dueDate: '', jobId: '', formId: '', approverUid: '', poWanted: '', textHint: '', notDup: false };
@@ -1209,6 +1224,26 @@
                 return on ? { vendorPick: on, vendorOther: '' } : { vendorPick: OTHER, vendorOther: n };
             };
             const set = (k, v) => setF(x => ({ ...x, [k]: v }));
+            // Dec 17 (Aubree): a scope / PO sent with no invoice: once its PO is picked (or found), the amount fills in from the PO
+            // amount in PO Manager, if the Amount box is still empty
+            // Dec 17: if the PO is changed afterwards, an amount filled in here follows the new PO (one typed by hand is never changed)
+            const autoAmt = React.useRef('');
+            React.useEffect(() => { autoAmt.current = ''; }, [codeId]);
+            React.useEffect(() => {
+                if (!inv || !f.formId) return;
+                const now = String(f.amount || '').trim();
+                if (now && now !== autoAmt.current) return;
+                const h = inv.hold || {};
+                if (!/Scope \/ PO only/i.test(h.note || '')) return;
+                const pos = jd && jd.jobId === f.jobId ? jd.pos : null;
+                const po = pos ? pos.find(p => p.id === f.formId) : null;
+                if (!po || !(po.amount > 0)) return;
+                const v = po.amount.toFixed(2);
+                if (v === now) return;
+                autoAmt.current = v;
+                setF(x => (x.formId === po.id) ? { ...x, amount: v } : x);
+                setReadNote(r => (r || '').replace(/ ?Amount filled in from PO [^:]*: check it against what is due now\./, '') + ` Amount filled in from PO ${po.poNumber} ($${v}): check it against what is due now.`);
+            }, [codeId, f.formId, f.jobId, jd]);
 
             const loadFor = async (jobId, trade, keepFormId) => {
                 current.current = jobId;
@@ -1413,6 +1448,7 @@
                         needsCoding: false,
                         ...(poFilesOf(inv).length ? { poFiles: poFilesOf(inv) } : {}),
                         ...(extraInvoicesOf(inv).length ? { extraInvoices: extraInvoicesOf(inv) } : {}),
+                        ...(pageOf(inv) ? { page: pageOf(inv) } : {}),
                         coded: { at: now, by, holdFileName: inv.file ? inv.file.name : '' },
                         ...(combined ? { file: combined, combinedPo: true, oldFiles: [...(inv.oldFiles || []), inv.file] } : { file: { ...(inv.file || {}), name } }),
                         dupFlag: same.length ? dupFlagFor(same, now) : (inv.dupFlag || null),
